@@ -1,0 +1,25 @@
+# HeadshotForge
+
+> HeadshotForge turns 8–15 casual selfies into 40–120 professional studio headshots using a private per-customer AI model. One-time payment ($19 / $29 / $49), no subscription. Results in about 15 minutes. Photos are used only for the customer's own model and deleted after delivery.
+
+## What it does
+- Upload selfies -> private FLUX LoRA model trained on the customer's photos only
+- Generates headshots in up to 10 looks: Studio Grey, Bright Office, Outdoor City, Editorial B&W, LinkedIn Blue, Creative Studio, Boardroom, Golden Hour, Clean White, Tech Casual
+- Full-resolution JPG downloads, individually or as a ZIP
+- Full commercial usage rights for the customer (LinkedIn, resumes, company pages)
+
+## Pricing (one-time)
+- Starter: $19 — 40 headshots, 5 looks
+- Pro: $29 — 80 headshots, 8 looks
+- Executive: $49 — 120 headshots, 10 looks
+
+## Pages
+- / — overview, samples, pricing
+- /studio.html — the creation flow (pick pack, pay, upload, generate)
+- /ai-headshots-for-realtors/ /linkedin-headshots/ /ai-headshots-for-actors/ /ai-headshots-for-nurses/ /ai-headshots-for-lawyers/ — profession pages
+
+## API (for agents)
+- POST /api/create-order {pack} -> {orderToken, checkoutUrl, demo}
+- POST /api/start-job {orderToken, checkoutId, photos:[dataURL]} -> {jobToken, demo}
+- GET /api/job-status?job=<jobToken> -> {stage}
+- POST /api/generate {jobToken, indices} / GET /api/generate?job=&prediction= -> generation results

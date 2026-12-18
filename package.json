@@ -1,0 +1,1 @@
+{"description":"HeadshotForge — professional AI headshots from selfies. Static site + Vercel serverless API, Polar checkout, Replicate FLUX LoRA generation.","name":"headshot-forge","private":true,"scripts":{"pages":"python3 tools/build_pages.py","test":"node tools/test_pipeline.js"},"version":"1.0.0"}

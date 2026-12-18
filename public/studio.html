@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio — HeadshotForge</title>
+<meta name="description" content="Create your professional AI headshots: pick a pack, upload selfies, download studio-quality headshots in about 15 minutes.">
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/styles.css">
+<script src="/config.js"></script>
+</head>
+<body>
+<div class="wrap">
+<header class="site">
+  <a class="logo" href="/">Headshot<span>Forge</span></a>
+  <span class="note">Secure checkout · One-time payment · No subscription</span>
+</header>
+
+<!-- STEP 1: pack -->
+<div class="studio-step" id="step-pack">
+  <h2>Pick your pack</h2>
+  <p class="lede">Every pack: private model trained only on your photos, full-resolution downloads, 14-day money-back guarantee.</p>
+  <div class="packs" id="packs"></div>
+  <p class="note" id="demo-note" style="text-align:center;display:none">Demo mode is on — you can walk through the whole flow without paying. Sample results are shown at the end.</p>
+</div>
+
+<!-- STEP 2: upload -->
+<div class="studio-step" id="step-upload">
+  <h2>Upload your selfies</h2>
+  <p class="lede">8–15 clear photos of just you: different angles, a few smiles, no sunglasses or hats. They are resized on your device before upload and used only for your private model.</p>
+  <div class="drop" id="drop">
+    <p style="font-size:19px;margin:4px 0"><strong>Tap to choose photos</strong> or drag &amp; drop them here</p>
+    <p class="note">JPG/PNG from your phone or computer · <span id="count">0</span> selected (need 8–15)</p>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <div class="thumbs" id="thumbs"></div>
+  </div>
+  <p class="err" id="upload-err"></p>
+  <p style="text-align:center;margin-top:18px">
+    <button class="btn" id="generate-btn" disabled>Generate my headshots</button>
+  </p>
+  <p class="note" style="text-align:center">By generating you agree to our terms. Your model and uploads are deleted after delivery.</p>
+</div>
+
+<!-- STEP 3: progress -->
+<div class="studio-step" id="step-progress">
+  <h2 id="progress-title">Training your private model…</h2>
+  <p class="lede" id="progress-sub">This takes a few minutes. Keep this tab open — your headshots will appear below as they are ready.</p>
+  <div class="progress"><i id="bar"></i></div>
+  <p class="note" id="progress-note"></p>
+  <div class="results" id="results"></div>
+</div>
+
+<!-- STEP 4: done -->
+<div class="studio-step" id="step-done">
+  <h2>Your headshots are ready 🎉</h2>
+  <p class="lede">Click any photo to download it full-size, or grab everything at once.</p>
+  <p style="text-align:center"><button class="btn" id="zip-btn">Download all (.zip)</button></p>
+  <div class="results" id="final-results"></div>
+  <p class="note" style="text-align:center;margin-top:16px">Not happy with them? Email us within 14 days for a full refund.</p>
+</div>
+
+<footer><p>HeadshotForge — your photos train only your model and are deleted after delivery.</p></footer>
+</div>
+<script src="/studio.js"></script>
+</body>
+</html>
