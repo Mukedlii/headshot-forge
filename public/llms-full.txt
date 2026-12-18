@@ -20,6 +20,6 @@
 
 ## API (for agents)
 - POST /api/create-order {pack} -> {orderToken, checkoutUrl, demo}
-- POST /api/start-job {orderToken, checkoutId, photos:[dataURL]} -> {jobToken, demo}
+- POST /api/start-job {orderToken, paymentId, photos:[dataURL]} -> {jobToken, demo}
 - GET /api/job-status?job=<jobToken> -> {stage}
 - POST /api/generate {jobToken, indices} / GET /api/generate?job=&prediction= -> generation results

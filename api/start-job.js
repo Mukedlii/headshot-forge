@@ -1,26 +1,14 @@
-// POST {orderToken, checkoutId?, photos: [dataURL, ...]} -> {jobToken, demo}
-// Verifies the order (Polar API when POLAR_ACCESS_TOKEN is set, otherwise the
-// signed token alone — same MVP grade as the previous products), then either
-// returns a demo job or starts a private per-customer LoRA training on Replicate.
-const { PACKS, TRIGGER, verifyToken, newJobToken, zipStore, repFetch, replicateUploadFile, replicateToken } = require("./_lib");
-
-async function verifyPolarCheckout(checkoutId, pack) {
-  const token = process.env.POLAR_ACCESS_TOKEN;
-  if (!token) return { checked: false, ok: true }; // token-only mode
-  if (!checkoutId) return { checked: true, ok: false, reason: "missing checkout id" };
-  const res = await fetch("https://api.polar.sh/v1/checkouts/" + encodeURIComponent(checkoutId), {
-    headers: { Authorization: "Bearer " + token },
-  });
-  if (!res.ok) return { checked: true, ok: false, reason: "polar lookup failed" };
-  const co = await res.json();
-  const okStatus = ["succeeded", "confirmed", "paid"].includes(String(co.status || "").toLowerCase());
-  const okAmount = !co.amount || Math.round(co.amount) === Math.round(pack.priceUSD * 100);
-  return { checked: true, ok: okStatus && okAmount, reason: okStatus ? (okAmount ? "" : "amount mismatch") : "status " + co.status };
-}
+// POST {orderToken, paymentId?, photos: [dataURL, ...]} -> {jobToken, demo}
+// Verifies the order token, then — when a Dodo checkout link is configured
+// for the pack — verifies the payment server-side via the Dodo Payments API
+// (see verifyDodoPayment in _lib.js; demo mode with no checkout link is
+// unchecked, exactly as before). Then either returns a demo job or starts a
+// private per-customer LoRA training on Replicate.
+const { PACKS, TRIGGER, verifyToken, newJobToken, zipStore, repFetch, replicateUploadFile, replicateToken, verifyDodoPayment } = require("./_lib");
 
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
-  const { orderToken, checkoutId, photos } = req.body || {};
+  const { orderToken, paymentId, photos } = req.body || {};
   const order = verifyToken(orderToken);
   if (!order || order.kind !== "order") return res.status(401).json({ error: "Invalid or expired order token" });
   const pack = PACKS[order.pack];
@@ -29,7 +17,7 @@ module.exports = async (req, res) => {
     return res.status(400).json({ error: "Upload between 6 and 20 selfies" });
   }
 
-  const pay = await verifyPolarCheckout(checkoutId, pack);
+  const pay = await verifyDodoPayment(paymentId, pack, order);
   if (!pay.ok) return res.status(402).json({ error: "Payment could not be verified: " + pay.reason });
 
   const demo = !replicateToken() || (req.body && req.body.demo === true);

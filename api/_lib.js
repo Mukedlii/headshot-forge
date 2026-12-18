@@ -12,12 +12,13 @@ const PACKS = {
 // Unit economics, checked 2026-12-18 (see research report):
 //  - Replicate fast FLUX LoRA training run: ~$1.46 (ostris trainer ~$1.83 fallback)
 //  - FLUX.1 dev + LoRA inference: ~$0.03 / image
-//  - Polar fee: 5% + $0.50
-const COSTS = { trainingUSD: 1.46, trainingFallbackUSD: 1.83, perImageUSD: 0.03, polarPct: 0.05, polarFixedUSD: 0.50 };
+//  - Dodo Payments fee: 4% + $0.40 base (US domestic cards/wallets;
+//    +1.5% for non-US cards/APMs, so real fees can be higher — see README)
+const COSTS = { trainingUSD: 1.46, trainingFallbackUSD: 1.83, perImageUSD: 0.03, dodoPct: 0.04, dodoFixedUSD: 0.40 };
 
 function packEconomics(pack) {
   const compute = COSTS.trainingUSD + pack.photos * COSTS.perImageUSD;
-  const fee = pack.priceUSD * COSTS.polarPct + COSTS.polarFixedUSD;
+  const fee = pack.priceUSD * COSTS.dodoPct + COSTS.dodoFixedUSD;
   return { computeUSD: +compute.toFixed(2), feeUSD: +fee.toFixed(2), netUSD: +(pack.priceUSD - compute - fee).toFixed(2) };
 }
 
@@ -71,8 +72,12 @@ function verifyToken(token) {
   if (payload.exp && Date.now() > payload.exp) return null;
   return payload;
 }
+function newOrder(packId) {
+  const payload = { kind: "order", pack: packId, jti: crypto.randomBytes(8).toString("hex"), iat: Date.now(), exp: Date.now() + 24 * 3600 * 1000 };
+  return { token: signToken(payload), ...payload };
+}
 function newOrderToken(packId) {
-  return signToken({ kind: "order", pack: packId, jti: crypto.randomBytes(8).toString("hex"), iat: Date.now(), exp: Date.now() + 24 * 3600 * 1000 });
+  return newOrder(packId).token;
 }
 function newJobToken(data) {
   return signToken({ kind: "job", ...data, iat: Date.now(), exp: Date.now() + 7 * 24 * 3600 * 1000 });
@@ -137,4 +142,147 @@ async function replicateUploadFile(buffer, filename, contentType) {
   return json.urls.get;
 }
 
-module.exports = { PACKS, COSTS, STYLES, TRIGGER, generationPlan, packEconomics, signToken, verifyToken, newOrderToken, newJobToken, crc32, zipStore, repFetch, replicateUploadFile, replicateToken };
+// ---------------------------------------------------------------- dodo payments
+// Static payment links (one per pack) + server-side verification via
+// GET /payments/{payment_id}. Docs: https://docs.dodopayments.com/developer-resources/integration-guide
+// and https://docs.dodopayments.com/api-reference/introduction
+// Env: DODO_CHECKOUT_STARTER/PRO/EXECUTIVE (full payment links),
+//      DODO_API_KEY (DODO_PAYMENTS_API_KEY also accepted, the docs' name),
+//      DODO_MODE=test|live (optional; inferred from the key prefix),
+//      DODO_PRODUCT_STARTER/PRO/EXECUTIVE (optional override; normally the
+//      product id is read from the /buy/<id> checkout link itself),
+//      DODO_REQUIRE_METADATA=1 (optional strict mode, see verifyDodoPayment).
+function dodoCheckoutLink(packId) {
+  const links = {
+    starter: process.env.DODO_CHECKOUT_STARTER || "",
+    pro: process.env.DODO_CHECKOUT_PRO || "",
+    executive: process.env.DODO_CHECKOUT_EXECUTIVE || "",
+  };
+  return links[packId] || "";
+}
+function dodoApiKey() {
+  return process.env.DODO_API_KEY || process.env.DODO_PAYMENTS_API_KEY || "";
+}
+function dodoMode() {
+  const m = String(process.env.DODO_MODE || "").toLowerCase();
+  if (m === "test" || m === "test_mode") return "test";
+  if (m === "live" || m === "live_mode") return "live";
+  const key = dodoApiKey();
+  if (key.startsWith("dodo_test_")) return "test";
+  if (key.startsWith("dodo_live_")) return "live";
+  return "live"; // SDK default; explicit DODO_MODE recommended in .env.example
+}
+function dodoApiBase() {
+  return dodoMode() === "test" ? "https://test.dodopayments.com" : "https://live.dodopayments.com";
+}
+function dodoProductId(packId) {
+  const override = {
+    starter: process.env.DODO_PRODUCT_STARTER || "",
+    pro: process.env.DODO_PRODUCT_PRO || "",
+    executive: process.env.DODO_PRODUCT_EXECUTIVE || "",
+  }[packId];
+  if (override) return override;
+  const m = dodoCheckoutLink(packId).match(/\/buy\/([A-Za-z0-9_-]+)/);
+  return m ? m[1] : "";
+}
+// Build the customer-facing checkout URL for one order. Payment links accept
+// redirect_url, metadata_<key>, quantity and showDiscounts query params;
+// after payment Dodo redirects to redirect_url with payment_id, status and
+// email appended. The redirect is only a hint — start-job re-verifies the
+// payment server-side before any generation starts.
+function buildDodoCheckoutUrl(pack, order, publicBaseUrl) {
+  const base = dodoCheckoutLink(pack.id);
+  if (!base) return null;
+  let url;
+  try { url = new URL(base); } catch { return null; }
+  url.searchParams.set("quantity", "1");
+  url.searchParams.set("showDiscounts", "false");
+  url.searchParams.set("metadata_orderId", order.jti);
+  url.searchParams.set("metadata_pack", pack.id);
+  if (publicBaseUrl) {
+    const ret = publicBaseUrl.replace(/\/+$/, "") + "/studio.html?order=" + encodeURIComponent(order.token) + "&pack=" + pack.id;
+    url.searchParams.set("redirect_url", ret);
+  }
+  return url.toString();
+}
+// Verify a payment before generation. Returns {checked, ok, reason}.
+// - No checkout link configured for the pack -> demo mode, unchecked (exactly
+//   the previous behaviour when payment was not wired).
+// - Checkout configured -> fail closed: payment id + API key required, then
+//   GET /payments/{payment_id} must show status "succeeded", no full refund,
+//   the pack's product in product_cart (when the expected product id is
+//   known), and — for USD payments — total_amount (tax-inclusive, smallest
+//   unit) at least the pack price. Non-USD (adaptive currency) totals are
+//   not compared numerically; the product match carries those.
+// - metadata: if the payment carries our orderId/pack metadata it must match
+//   this order. The docs establish metadata_<key> on payment links and
+//   metadata on the payment object, but do not explicitly promise the former
+//   lands on the latter, so absence is tolerated unless
+//   DODO_REQUIRE_METADATA=1 (flip that on after a test-mode payment confirms
+//   metadata round-trips). Without metadata, a payment created before this
+//   order was issued is rejected, so an old payment id cannot be replayed
+//   against a fresh order.
+async function verifyDodoPayment(paymentId, pack, order, fetchImpl) {
+  if (!dodoCheckoutLink(pack.id)) return { checked: false, ok: true };
+  const key = dodoApiKey();
+  if (!key) return { checked: true, ok: false, reason: "payment verification is not configured" };
+  if (!paymentId || typeof paymentId !== "string" || paymentId.length > 128 || !/^[A-Za-z0-9_-]+$/.test(paymentId)) {
+    return { checked: true, ok: false, reason: "missing payment id" };
+  }
+  const doFetch = fetchImpl || fetch;
+  let res;
+  try {
+    res = await doFetch(dodoApiBase() + "/payments/" + encodeURIComponent(paymentId), {
+      headers: { Authorization: "Bearer " + key },
+    });
+  } catch {
+    return { checked: true, ok: false, reason: "payment lookup failed" };
+  }
+  if (!res.ok) return { checked: true, ok: false, reason: "payment lookup failed" };
+  let pay;
+  try { pay = await res.json(); } catch { return { checked: true, ok: false, reason: "payment lookup failed" }; }
+
+  if (String(pay.status || "").toLowerCase() !== "succeeded") {
+    return { checked: true, ok: false, reason: "payment status " + (pay.status || "unknown") };
+  }
+  if (pay.refund_status === "full") return { checked: true, ok: false, reason: "payment refunded" };
+
+  const meta = pay.metadata && typeof pay.metadata === "object" ? pay.metadata : {};
+  const hasMeta = meta.orderId != null || meta.pack != null;
+  if (hasMeta) {
+    if (String(meta.orderId || "") !== order.jti || (meta.pack != null && String(meta.pack) !== pack.id)) {
+      return { checked: true, ok: false, reason: "payment belongs to a different order" };
+    }
+  } else {
+    if (process.env.DODO_REQUIRE_METADATA === "1") {
+      return { checked: true, ok: false, reason: "payment is missing order metadata" };
+    }
+    const created = Date.parse(pay.created_at || "");
+    if (Number.isFinite(created) && order.iat && created < order.iat - 10 * 60 * 1000) {
+      return { checked: true, ok: false, reason: "payment predates this order" };
+    }
+  }
+
+  const expectedProduct = dodoProductId(pack.id);
+  const cart = Array.isArray(pay.product_cart) ? pay.product_cart : null;
+  let productOk = null; // null = cannot tell from the response
+  if (expectedProduct && cart) {
+    productOk = cart.some((item) => item && String(item.product_id || "") === expectedProduct && Number(item.quantity || 1) >= 1);
+    if (!productOk) return { checked: true, ok: false, reason: "product mismatch" };
+  }
+
+  const currency = String(pay.currency || "").toUpperCase();
+  if (currency === "USD" && Number.isFinite(Number(pay.total_amount))) {
+    // total_amount includes tax, so it may exceed the pack price; it must
+    // never be below it (discounts are disabled on our checkout links).
+    if (Number(pay.total_amount) < Math.round(pack.priceUSD * 100)) {
+      return { checked: true, ok: false, reason: "amount mismatch" };
+    }
+  } else if (!productOk) {
+    // Neither a USD amount nor a product match could be established.
+    return { checked: true, ok: false, reason: "payment could not be matched to this pack" };
+  }
+  return { checked: true, ok: true, reason: "" };
+}
+
+module.exports = { PACKS, COSTS, STYLES, TRIGGER, generationPlan, packEconomics, signToken, verifyToken, newOrder, newOrderToken, newJobToken, crc32, zipStore, repFetch, replicateUploadFile, replicateToken, dodoCheckoutLink, dodoApiKey, dodoMode, dodoApiBase, dodoProductId, buildDodoCheckoutUrl, verifyDodoPayment };

@@ -7,7 +7,7 @@ const lib = require("../api/_lib");
 let pass = 0;
 function check(name, fn) { fn(); pass++; console.log("PASS", name); }
 
-// 1. Packs and economics: every pack must keep >= 70% gross margin after compute + Polar fee.
+// 1. Packs and economics: every pack must keep >= 70% gross margin after compute + Dodo fee.
 for (const pack of Object.values(lib.PACKS)) {
   check("economics " + pack.id, () => {
     const e = lib.packEconomics(pack);

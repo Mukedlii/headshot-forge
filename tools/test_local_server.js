@@ -1,7 +1,7 @@
 // End-to-end local test: static pages over HTTP + full demo API flow with mocked Vercel req/res.
 process.env.ORDER_SECRET = "test-secret";
 delete process.env.REPLICATE_API_TOKEN; // force demo mode
-delete process.env.POLAR_CHECKOUT_STARTER; delete process.env.POLAR_CHECKOUT_PRO; delete process.env.POLAR_CHECKOUT_EXECUTIVE;
+delete process.env.DODO_CHECKOUT_STARTER; delete process.env.DODO_CHECKOUT_PRO; delete process.env.DODO_CHECKOUT_EXECUTIVE; delete process.env.DODO_API_KEY; delete process.env.DODO_PAYMENTS_API_KEY;
 
 const http = require("http"), fs = require("fs"), path = require("path"), assert = require("assert");
 const PUB = path.join(__dirname, "..", "public");

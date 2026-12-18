@@ -1,8 +1,8 @@
-// HeadshotForge studio flow: pack -> payment (Polar) -> upload -> train -> generate -> gallery.
+// HeadshotForge studio flow: pack -> payment -> upload -> train -> generate -> gallery.
 // Photos are resized on-device to <=1024px JPEG before upload.
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
-const state = { pack: qs.get("pack") || "pro", photos: [], orderToken: qs.get("order") || null, checkoutId: qs.get("checkout_id") || null, jobToken: null, results: [] };
+const state = { pack: qs.get("pack") || "pro", photos: [], orderToken: qs.get("order") || null, paymentId: qs.get("payment_id") || null, paymentStatus: qs.get("status") || null, jobToken: null, results: [] };
 
 function show(step) {
   document.querySelectorAll(".studio-step").forEach((s) => s.classList.remove("active"));
@@ -29,11 +29,16 @@ async function startOrder(packId) {
   if (!r.ok) { alert(j.error || "Something went wrong"); return; }
   state.orderToken = j.orderToken;
   if (j.demo) { $("demo-note").style.display = "block"; show("upload"); return; }
-  location.href = j.checkoutUrl; // to Polar; success returns to /studio.html?order=...&checkout_id=...
+  location.href = j.checkoutUrl; // to secure checkout; returns to /studio.html?order=...&payment_id=...&status=...
 }
 
-// Returning from payment: skip straight to upload.
-if (state.orderToken) show("upload"); else show("pack");
+// Returning from payment: skip straight to upload. A failed/cancelled
+// payment goes back to pack choice instead (the server re-verifies the
+// payment before generation either way).
+if (state.orderToken && state.paymentStatus && state.paymentStatus !== "succeeded") {
+  show("pack");
+  alert("That payment did not go through — you have not been charged. Please try again.");
+} else if (state.orderToken) show("upload"); else show("pack");
 
 // ---------- upload step ----------
 const drop = $("drop"), fileInput = $("file");
@@ -77,7 +82,7 @@ async function addFiles(list) {
 $("generate-btn").onclick = async () => {
   $("generate-btn").disabled = true;
   show("progress");
-  const r = await fetch("/api/start-job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderToken: state.orderToken, checkoutId: state.checkoutId, photos: state.photos, demo: qs.get("demo") === "1" }) });
+  const r = await fetch("/api/start-job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderToken: state.orderToken, paymentId: state.paymentId, photos: state.photos, demo: qs.get("demo") === "1" }) });
   const j = await r.json();
   if (!r.ok) { $("progress-title").textContent = "Something went wrong"; $("progress-sub").textContent = j.error || "Please try again."; return; }
   state.jobToken = j.jobToken;
